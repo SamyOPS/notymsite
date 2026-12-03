@@ -18,7 +18,7 @@ export type RouteCheck =
   | { kind: "not-found" }
   | { kind: "redirect"; location: string };
 
-type CheckedPath =
+export type CheckedPath =
   | { type: "products" | "categories" | "articles"; slug: string }
   | { type: "legacy"; id: number };
 
