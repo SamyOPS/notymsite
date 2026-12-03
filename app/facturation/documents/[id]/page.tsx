@@ -1,3 +1,4 @@
+import { Ban, PencilLine } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -44,6 +45,8 @@ export default async function DocumentPage({ params, searchParams }: PageProps<"
   const issued = doc.status !== "draft";
   const credits = related.filter((r) => r.kind === "credit_note");
   const invoiceFromQuote = related.find((r) => r.kind === "invoice");
+  // Facture entièrement annulée par avoir(s) : plus rien à corriger ni annuler.
+  const fullyCredited = balance !== null && balance.credited_cents >= doc.total_ttc_cents;
   // Marge privée : avoir = seul le coût des marchandises revenues en stock compte.
   const sales = doc.total_ht_cents;
   const cost = doc.kind === "credit_note" ? doc.total_restock_cost_cents : doc.total_cost_cents;
@@ -148,11 +151,31 @@ export default async function DocumentPage({ params, searchParams }: PageProps<"
               Enregistrer un remboursement
             </ButtonLink>
           )}
-          <ButtonLink href={`/facturation/documents/${doc.id}/avoir`} variant="secondary" size="lg">
-            Créer un avoir
-          </ButtonLink>
-          <DuplicateButton id={doc.id} />
+          {fullyCredited ? (
+            <DuplicateButton id={doc.id} />
+          ) : (
+            <>
+              <ButtonLink href={`/facturation/documents/${doc.id}/annuler?corriger=1`} variant="secondary" size="lg">
+                <PencilLine aria-hidden />
+                Corriger la facture
+              </ButtonLink>
+              <ButtonLink href={`/facturation/documents/${doc.id}/annuler`} variant="secondary" size="lg" className="text-danger">
+                <Ban aria-hidden />
+                Annuler la facture
+              </ButtonLink>
+              <ButtonLink href={`/facturation/documents/${doc.id}/avoir`} variant="secondary" size="lg">
+                Avoir partiel (retour, geste)
+              </ButtonLink>
+              <DuplicateButton id={doc.id} />
+            </>
+          )}
         </div>
+      )}
+      {isInvoice && issued && !fullyCredited && (
+        <p className="-mt-4 text-caption text-ink-muted">
+          Une facture émise ne se modifie pas et ne se supprime pas (numérotation continue obligatoire) : « Corriger »
+          l&apos;annule par un avoir et prépare une nouvelle facture avec les mêmes lignes.
+        </p>
       )}
       {doc.kind === "quote" && issued && doc.status !== "converted" && <QuoteActions id={doc.id} status={doc.status} />}
       {doc.kind === "quote" && invoiceFromQuote && (

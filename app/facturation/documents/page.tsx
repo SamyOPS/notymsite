@@ -15,7 +15,7 @@ import { ButtonLink } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
 import { requireAdmin } from "@/lib/admin/auth";
 import { cn } from "@/lib/cn";
-import { listDocuments, type DocumentTab, type InvoiceFilter } from "@/lib/billing/data";
+import { countDrafts, listDocuments, type DocumentTab, type InvoiceFilter } from "@/lib/billing/data";
 import { formatDate, isMonth, monthLabel } from "@/lib/billing/dates";
 
 // Dépend de la session : rendue à chaque requête.
@@ -51,7 +51,10 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/factur
   const month = isMonth(params.mois) ? params.mois : null;
   const q = typeof params.q === "string" ? params.q : "";
   const page = Math.max(1, Number(params.page) || 1);
-  const { items, total, totalPages } = await listDocuments({ tab, q, month, filter, page });
+  const [{ items, total, totalPages }, drafts] = await Promise.all([
+    listDocuments({ tab, q, month, filter, page }),
+    countDrafts(),
+  ]);
 
   const href = (changes: Record<string, string | null>) => {
     const search = new URLSearchParams();
@@ -85,6 +88,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/factur
                 className={pill(t.value === tab)}
               >
                 {t.label}
+                {t.value === "brouillons" && drafts > 0 && ` (${drafts})`}
               </Link>
             </li>
           ))}

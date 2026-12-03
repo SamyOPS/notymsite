@@ -308,6 +308,17 @@ export type InvoiceFilter = "toutes" | "a-encaisser" | "en-retard" | "payees";
 
 export type DocumentListItem = InvoiceWithBalance & { customer_name: string };
 
+/** Brouillons en cours (factures, devis, avoirs non émis) : compteur de l'onglet. */
+export async function countDrafts(): Promise<number> {
+  const { supabase } = await requireAdmin();
+  const { count, error } = await supabase
+    .from("billing_documents")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "draft");
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
 export async function listDocuments(options: {
   tab: DocumentTab;
   q?: string;

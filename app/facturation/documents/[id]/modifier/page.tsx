@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { AdminPageHeader } from "@/components/admin/page-header";
+import { AdminPageHeader, SavedNotice } from "@/components/admin/page-header";
+import { billingMessage } from "@/components/billing/ui";
 import { requireAdmin } from "@/lib/admin/auth";
 import { getDocument } from "@/lib/billing/data";
 import { formatDate } from "@/lib/billing/dates";
@@ -15,9 +16,11 @@ export const metadata: Metadata = { title: "Brouillon" };
 
 export default async function EditDocumentPage({
   params,
+  searchParams,
 }: PageProps<"/facturation/documents/[id]/modifier">) {
   await requireAdmin();
   const { id } = await params;
+  const { ok } = await searchParams;
   const detail = await getDocument(id);
   if (!detail) notFound();
   const { document: doc, lines, source } = detail;
@@ -34,6 +37,7 @@ export default async function EditDocumentPage({
         title={kind === "quote" ? "Devis en brouillon" : "Facture en brouillon"}
         back={{ href: "/facturation/documents?onglet=brouillons", label: "Brouillons" }}
       />
+      <SavedNotice message={billingMessage(ok)} />
       <DocumentEditor
         initial={{
           id: doc.id,

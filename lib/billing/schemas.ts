@@ -329,3 +329,15 @@ export const creditNoteSchema = z.object({
 });
 
 export type CreditNoteInput = z.infer<typeof creditNoteSchema>;
+
+/**
+ * Corriger ou annuler une facture émise : avoir total, puis (correction)
+ * nouveau brouillon. Identifiants fixés par la page : rejouable sans doublon.
+ */
+export const cancelInvoiceSchema = z.object({
+  invoice_id: z.uuid(),
+  credit_id: z.uuid(),
+  replacement_id: z.uuid().nullable(),
+  restock: z.boolean(),
+  reason: z.string().trim().max(300).default(""),
+});

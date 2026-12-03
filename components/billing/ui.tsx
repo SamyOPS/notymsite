@@ -249,6 +249,8 @@ export const billingMessages: Record<string, string> = {
   paiement: "Paiement enregistré.",
   remboursement: "Remboursement enregistré.",
   avoir: "Avoir émis.",
+  annulee: "Facture annulée : cet avoir remet son solde à zéro.",
+  corriger: "Facture d'origine annulée par avoir. Corrigez ce brouillon, puis émettez-le.",
   stock: "Mouvement de stock enregistré.",
   cout: "Coût d'achat complété.",
   statut: "Statut du devis mis à jour.",

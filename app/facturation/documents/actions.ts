@@ -2,13 +2,16 @@
 
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/admin/auth";
+import { remainingCreditLines } from "@/lib/billing/credit";
 import { creditedQuantities } from "@/lib/billing/data";
 import { todayParis } from "@/lib/billing/dates";
 import { billingErrorMessage } from "@/lib/billing/errors";
 import { parseEuros } from "@/lib/billing/money";
 import {
+  cancelInvoiceSchema,
   creditNoteSchema,
   draftSchema,
+  type CreditNoteInput,
   type DraftInput,
 } from "@/lib/billing/schemas";
 import { firstErrors } from "@/lib/validation/fields";
@@ -105,12 +108,17 @@ export async function deleteDraft(id: string): Promise<ActionResult> {
   redirect("/facturation/documents?onglet=brouillons&ok=supprime");
 }
 
-/** Copie les lignes d'un document dans un nouveau brouillon. */
+/**
+ * Copie les lignes d'un document dans un nouveau brouillon. `replacing` :
+ * facture refaite après annulation (identifiant imposé, conditions de
+ * paiement et notes reprises, mention « Annule et remplace » en tête).
+ */
 async function copyIntoDraft(
   supabase: Supabase,
   sourceId: string,
   kind: "invoice" | "quote",
   linkToSource: boolean,
+  replacing?: { id: string; mention: string },
 ): Promise<{ id: string } | { message: string }> {
   const [{ data: source }, { data: lines }] = await Promise.all([
     supabase
@@ -128,7 +136,8 @@ async function copyIntoDraft(
   if (source.kind === "credit_note") return { message: "Un avoir ne peut pas être dupliqué." };
 
   // Les lignes de produits reprennent le coût actuel du catalogue à l'émission.
-  const id = crypto.randomUUID();
+  const id = replacing?.id ?? crypto.randomUUID();
+  const keep = linkToSource || replacing !== undefined;
   const draft: DraftInput = {
     id,
     kind,
@@ -137,8 +146,8 @@ async function copyIntoDraft(
     issue_date: todayParis(),
     sale_date: null,
     due_date: null,
-    payment_terms_text: linkToSource ? source.payment_terms_text : "",
-    notes: linkToSource ? source.notes : "",
+    payment_terms_text: keep ? source.payment_terms_text : "",
+    notes: (replacing ? [replacing.mention, source.notes].filter(Boolean).join("\n") : keep ? source.notes : "").slice(0, 2000),
     lines: (lines ?? []).map((l) => ({
       product_id: l.product_id,
       designation: l.designation,
@@ -224,8 +233,80 @@ export async function createCreditNote(input: unknown): Promise<ActionResult> {
   const { supabase } = await requireAdmin();
   const parsed = creditNoteSchema.safeParse(input);
   if (!parsed.success) return invalid("Vérifiez les quantités et montants saisis.");
-  const credit = parsed.data;
+  return issueCreditNote(supabase, parsed.data);
+}
 
+/**
+ * Corriger ou annuler une facture émise. Elle ne peut être ni modifiée ni
+ * supprimée (numérotation continue, obligation légale) : un avoir total
+ * l'annule (marchandise remise en stock si demandé), puis, pour une
+ * correction, un brouillon reprend toutes ses lignes, à corriger et émettre.
+ * Rejouable sans doublon (double appui, réseau coupé) : identifiants fixés
+ * par la page, avoir et brouillon déjà créés ne sont pas refaits.
+ */
+export async function cancelInvoice(input: unknown): Promise<ActionResult> {
+  const { supabase } = await requireAdmin();
+  const parsed = cancelInvoiceSchema.safeParse(input);
+  if (!parsed.success) return invalid("Demande invalide : rechargez la page.");
+  const { invoice_id, credit_id, replacement_id, restock, reason } = parsed.data;
+
+  const [{ data: invoice }, { data: credit }] = await Promise.all([
+    supabase.from("billing_documents").select("kind, status, number").eq("id", invoice_id).maybeSingle(),
+    supabase.from("billing_documents").select("status").eq("id", credit_id).maybeSingle(),
+  ]);
+  if (!invoice || invoice.kind !== "invoice" || invoice.status !== "issued") {
+    return invalid("Seule une facture émise peut être corrigée ou annulée.");
+  }
+
+  if (!credit || credit.status === "draft") {
+    const [{ data: lines }, credited] = await Promise.all([
+      supabase
+        .from("billing_document_lines")
+        .select("id, product_id, quantity_milli, unit_price_cents")
+        .eq("document_id", invoice_id)
+        .order("position"),
+      creditedQuantities(invoice_id),
+    ]);
+    const creditLines = remainingCreditLines(lines ?? [], credited, restock);
+    if (creditLines.length === 0) {
+      return invalid(
+        "Cette facture est déjà entièrement annulée par avoir. Pour la refaire, utilisez « Dupliquer en nouvelle facture ».",
+      );
+    }
+    const issued = await issueCreditNote(supabase, {
+      id: credit_id,
+      invoice_id,
+      issue_date: todayParis(),
+      notes: [`Annule la facture ${invoice.number}.`, reason].filter(Boolean).join(" "),
+      lines: creditLines,
+      gesture: null,
+    });
+    if (!issued.ok) return issued;
+  }
+
+  if (!replacement_id) redirect(`/facturation/documents/${credit_id}?ok=annulee`);
+
+  const { data: existing } = await supabase
+    .from("billing_documents")
+    .select("id")
+    .eq("id", replacement_id)
+    .maybeSingle();
+  if (!existing) {
+    const copy = await copyIntoDraft(supabase, invoice_id, "invoice", false, {
+      id: replacement_id,
+      mention: `Annule et remplace la facture ${invoice.number}.`,
+    });
+    if ("message" in copy) {
+      return invalid(
+        `La facture est annulée (avoir émis) mais le nouveau brouillon n'a pas pu être préparé (${copy.message}). Utilisez « Dupliquer en nouvelle facture » sur la facture d'origine.`,
+      );
+    }
+  }
+  redirect(`/facturation/documents/${replacement_id}/modifier?ok=corriger`);
+}
+
+/** Enregistre puis émet un avoir (validé). Un avoir déjà émis n'est pas refait. */
+async function issueCreditNote(supabase: Supabase, credit: CreditNoteInput): Promise<ActionResult> {
   const { data: already } = await supabase
     .from("billing_documents")
     .select("status, number")

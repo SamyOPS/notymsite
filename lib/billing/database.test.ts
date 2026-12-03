@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
+import { remainingCreditLines } from "./credit";
 import { buildMonthlyReport, type ReportDocument } from "./report";
 
 const migrations = [
@@ -588,6 +589,84 @@ describe("devis et coûts inconnus", () => {
       await expect(issue(vat)).rejects.toThrow(/franchise/);
       await db.query("delete from public.billing_documents where id = $1", [vat]);
       await db.exec("update public.billing_settings set vat_regime = 'normal'");
+    });
+  });
+});
+
+describe("corriger ou annuler une facture émise", () => {
+  it("avoir total du restant (stock rétabli, solde à zéro), puis facture corrigée au numéro suivant", async () => {
+    await as(admin, async () => {
+      const wrong = "cccccccc-0000-4000-8000-000000000010";
+      const partial = "cccccccc-0000-4000-8000-000000000011";
+      const cancel = "cccccccc-0000-4000-8000-000000000012";
+      const fixed = "cccccccc-0000-4000-8000-000000000013";
+      const stockBefore = await stockOf(ids.product);
+
+      await saveDraft({ id: wrong, kind: "invoice", customer_id: ids.customer, issue_date: "2026-03-10" }, [
+        { product_id: ids.product, designation: "Produit test", quantity_milli: 3000, unit_price_cents: 1000, vat_rate_bp: 0 },
+        { designation: "Livraison", quantity_milli: 1000, unit_price_cents: 500, vat_rate_bp: 0 },
+      ]);
+      const { issued_number: wrongNumber } = await issue(wrong);
+      expect(await stockOf(ids.product)).toBe(stockBefore - 3000);
+
+      const sourceLines = (
+        await rows<{ id: string; product_id: string | null; designation: string; quantity_milli: string; unit_price_cents: string }>(
+          "select id, product_id, designation, quantity_milli, unit_price_cents from public.billing_document_lines where document_id = $1 order by position",
+          [wrong],
+        )
+      ).map((l) => ({ ...l, quantity_milli: Number(l.quantity_milli), unit_price_cents: Number(l.unit_price_cents) }));
+      const creditDraft = async (id: string, lines: ReturnType<typeof remainingCreditLines>) => {
+        const byId = new Map(sourceLines.map((l) => [l.id, l]));
+        await saveDraft(
+          { id, kind: "credit_note", customer_id: ids.customer, source_document_id: wrong, issue_date: "2026-03-10" },
+          lines.map((l) => ({ ...l, product_id: byId.get(l.source_line_id)!.product_id, designation: byId.get(l.source_line_id)!.designation, vat_rate_bp: 0 })),
+        );
+        return issue(id);
+      };
+
+      // Un premier avoir partiel (1 unité, sans retour) : l'annulation ne reprend que le reste.
+      await creditDraft(partial, [{ source_line_id: sourceLines[0]!.id, quantity_milli: 1000, restock_quantity_milli: 0, unit_price_cents: 1000 }]);
+      const credited = new Map(
+        (
+          await rows<{ source_line_id: string; quantity_milli: string }>(
+            `select l.source_line_id, sum(l.quantity_milli)::text as quantity_milli
+             from public.billing_document_lines l join public.billing_documents d on d.id = l.document_id
+             where d.source_document_id = $1 and d.kind = 'credit_note' and d.status = 'issued'
+             group by l.source_line_id`,
+            [wrong],
+          )
+        ).map((r) => [r.source_line_id, Number(r.quantity_milli)]),
+      );
+      const remaining = remainingCreditLines(sourceLines, credited, true);
+      expect(remaining.map((l) => [l.quantity_milli, l.restock_quantity_milli])).toEqual([
+        [2000, 2000],
+        [1000, 0],
+      ]);
+      await creditDraft(cancel, remaining);
+
+      const balance = await one<Record<string, string>>(
+        "select total_ttc_cents, credited_cents, paid_cents, balance_cents from public.billing_invoice_balances where invoice_id = $1",
+        [wrong],
+      );
+      expect(Number(balance.credited_cents)).toBe(Number(balance.total_ttc_cents));
+      expect(Number(balance.balance_cents)).toBe(0);
+      // 1 unité restée chez le client (avoir partiel sans retour), 2 revenues.
+      expect(await stockOf(ids.product)).toBe(stockBefore - 1000);
+      expect(remainingCreditLines(sourceLines, new Map([[sourceLines[0]!.id, 3000], [sourceLines[1]!.id, 1000]]), true)).toEqual([]);
+
+      // La facture corrigée prend le numéro suivant ; l'erronée reste, annulée.
+      await saveDraft(
+        { id: fixed, kind: "invoice", customer_id: ids.customer, issue_date: "2026-03-10", notes: `Annule et remplace la facture ${wrongNumber}.` },
+        [{ product_id: ids.product, designation: "Produit test", quantity_milli: 2000, unit_price_cents: 1000, vat_rate_bp: 0 }],
+      );
+      const { issued_number: fixedNumber } = await issue(fixed);
+      expect(fixedNumber > wrongNumber).toBe(true);
+      expect(await stockOf(ids.product)).toBe(stockBefore - 3000);
+      const original = await one<{ status: string; number: string }>(
+        "select status, number from public.billing_documents where id = $1",
+        [wrong],
+      );
+      expect(original).toEqual({ status: "issued", number: wrongNumber });
     });
   });
 });
