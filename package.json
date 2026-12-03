@@ -13,7 +13,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
-    "import:catalogue": "tsx scripts/import-catalogue.mts"
+    "import:catalogue": "tsx scripts/import-catalogue.mts",
+    "import:facturation": "tsx scripts/import-billing-products.mts",
+    "import:clients": "tsx scripts/import-billing-customers.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

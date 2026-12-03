@@ -171,6 +171,16 @@ Application privée à l'adresse `/facturation` (même connexion que l'admin : c
 2. Appliquer la migration `supabase/migrations/20261202100000_billing.sql` (Supabase > SQL Editor, coller le fichier et exécuter ; ou `npx supabase db push` si le projet est lié à la CLI). Elle crée les tables `billing_*`, les vues, les fonctions d'émission, les règles RLS et le bucket privé `billing-receipts`.
 3. Se connecter sur `/admin/connexion`, ouvrir `/facturation/reglages` et **renseigner les informations de l'entreprise** (dénomination, adresse, SIREN ou SIRET, forme juridique, TVA…). Rien n'est pré-rempli : aucun document ne peut être émis tant que ces informations manquent. Les textes de mentions (pénalités, indemnité de 40 €, escompte) sont des formulations usuelles à faire valider par le comptable.
 4. Régénérer `types/database.ts` depuis le projet (les types `billing_*` ont été écrits à la main au même format).
+5. Reprendre les produits et les clients du logiciel de gestion (scripts locaux, `SUPABASE_SECRET_KEY` requise, à lancer sur un poste de confiance ; relançables sans créer de doublon, les fiches existantes ne sont jamais modifiées) :
+
+```bash
+npm run import:facturation -- Export.csv --dry-run --out controle-produits.csv   # contrôle, n'écrit rien
+npm run import:facturation -- Export.csv --apply
+npm run import:clients -- client.csv --dry-run --out controle-clients.csv        # contrôle, n'écrit rien
+npm run import:clients -- client.csv --apply
+```
+
+Clients : fournisseurs et compte de test écartés ; SIREN tiré du SIRET (ou du n° de TVA), clés de contrôle vérifiées ; une valeur douteuse n'est pas reprise dans la fiche mais gardée dans les notes internes (avec le code client de l'ERP) et signalée dans le fichier de contrôle.
 
 ### Parcours
 

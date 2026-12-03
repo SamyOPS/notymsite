@@ -75,23 +75,44 @@ export async function getSettings(): Promise<Settings> {
 // Clients
 // ---------------------------------------------------------------------------
 
-export async function listCustomers(q = ""): Promise<Customer[]> {
+/** Champs où chercher un client (chaque mot doit figurer dans l'un d'eux). */
+const CUSTOMER_SEARCH_FIELDS = ["name", "contact_name", "email", "phone", "city", "postal_code", "siren"];
+
+const customerFilter = (term: string) => CUSTOMER_SEARCH_FIELDS.map((field) => `${field}.ilike.%${term}%`).join(",");
+
+/** Colonnes utiles à la liste et au choix du client (ni notes ni adresse). */
+const CUSTOMER_LIST_COLUMNS = "id, name, kind, city, postal_code, email, phone";
+
+export type CustomerSummary = Pick<Customer, "id" | "name" | "kind" | "city" | "postal_code" | "email" | "phone">;
+
+/** Tous les clients actifs (choix du client sur la facture : recherche instantanée). */
+export async function listCustomers(): Promise<CustomerSummary[]> {
+  const { supabase } = await requireAdmin();
+  return readAll((from, to) =>
+    supabase
+      .from("billing_customers")
+      .select(CUSTOMER_LIST_COLUMNS)
+      .eq("archived", false)
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
+}
+
+/** Une page de la liste des clients, avec le nombre total de résultats. */
+export async function searchCustomers(
+  q: string,
+  { limit = 60 } = {},
+): Promise<{ customers: CustomerSummary[]; total: number }> {
   const { supabase } = await requireAdmin();
   let query = supabase
     .from("billing_customers")
-    .select("*")
-    .eq("archived", false)
-    .order("name")
-    .limit(500);
-  const term = escapeLike(q);
-  if (term) {
-    query = query.or(
-      `name.ilike.%${term}%,contact_name.ilike.%${term}%,email.ilike.%${term}%,phone.ilike.%${term}%,city.ilike.%${term}%`,
-    );
-  }
-  const { data, error } = await query;
+    .select(CUSTOMER_LIST_COLUMNS, { count: "exact" })
+    .eq("archived", false);
+  for (const term of searchWords(q)) query = query.or(customerFilter(term));
+  const { data, count, error } = await query.order("name").order("id").range(0, limit - 1);
   if (error) throw new Error(error.message);
-  return data;
+  return { customers: data, total: count ?? data.length };
 }
 
 export async function getCustomer(id: string): Promise<Customer | null> {
@@ -183,25 +204,71 @@ export async function getCustomerActivity(customerId: string) {
 
 export type ProductWithStock = Product & { stock_milli: number | null };
 
+/** Chaque mot doit figurer dans le nom ou la référence (« pepsi 50 »). */
+function searchWords(q: string): string[] {
+  return escapeLike(q).split(/\s+/).filter(Boolean).slice(0, 6);
+}
+
+/** Lignes renvoyées par requête au plus (limite de l'API Supabase). */
+const API_MAX_ROWS = 1000;
+
+/** Toutes les lignes d'une requête, lues par pages (ordre total exigé). */
+async function readAll<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += API_MAX_ROWS) {
+    const { data, error } = await page(from, from + API_MAX_ROWS - 1);
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+    if (!data || data.length < API_MAX_ROWS) return rows;
+  }
+}
+
+function withStock(products: Product[], stock: Array<{ product_id: string | null; stock_milli: number | null }>) {
+  const stockById = new Map(stock.map((s) => [s.product_id, s.stock_milli]));
+  return products.map(
+    (p): ProductWithStock => ({ ...p, stock_milli: p.stock_tracked ? (stockById.get(p.id) ?? 0) : null }),
+  );
+}
+
+/** Tous les produits (saisie des factures : recherche instantanée sur le téléphone). */
 export async function listProducts(
   q = "",
   { includeArchived = false } = {},
 ): Promise<ProductWithStock[]> {
   const { supabase } = await requireAdmin();
-  let query = supabase.from("billing_products").select("*").order("name").limit(1000);
-  if (!includeArchived) query = query.eq("archived", false);
-  const term = escapeLike(q);
-  if (term) query = query.or(`name.ilike.%${term}%,reference.ilike.%${term}%`);
-  const [{ data, error }, { data: stock }] = await Promise.all([
-    query,
-    supabase.from("billing_product_stock").select("*").limit(5000),
+  const terms = searchWords(q);
+  const [products, stock] = await Promise.all([
+    readAll((from, to) => {
+      let query = supabase.from("billing_products").select("*");
+      if (!includeArchived) query = query.eq("archived", false);
+      for (const term of terms) query = query.or(`name.ilike.%${term}%,reference.ilike.%${term}%`);
+      return query.order("name").order("id").range(from, to);
+    }),
+    readAll((from, to) =>
+      supabase.from("billing_product_stock").select("*").order("product_id").range(from, to),
+    ),
   ]);
+  return withStock(products, stock);
+}
+
+/** Une page de la liste des produits, avec le nombre total de résultats. */
+export async function searchProducts(
+  q: string,
+  { archived = false, limit = 60 } = {},
+): Promise<{ products: ProductWithStock[]; total: number }> {
+  const { supabase } = await requireAdmin();
+  let query = supabase.from("billing_products").select("*", { count: "exact" }).eq("archived", archived);
+  for (const term of searchWords(q)) query = query.or(`name.ilike.%${term}%,reference.ilike.%${term}%`);
+  const { data, count, error } = await query.order("name").order("id").range(0, limit - 1);
   if (error) throw new Error(error.message);
-  const stockById = new Map((stock ?? []).map((s) => [s.product_id, s.stock_milli]));
-  return data.map((p) => ({
-    ...p,
-    stock_milli: p.stock_tracked ? (stockById.get(p.id) ?? 0) : null,
-  }));
+  const tracked = data.filter((p) => p.stock_tracked).map((p) => p.id);
+  const { data: stock, error: stockError } = tracked.length
+    ? await supabase.from("billing_product_stock").select("*").in("product_id", tracked)
+    : { data: [], error: null };
+  if (stockError) throw new Error(stockError.message);
+  return { products: withStock(data, stock ?? []), total: count ?? data.length };
 }
 
 export type MovementWithDocument = StockMovement & {

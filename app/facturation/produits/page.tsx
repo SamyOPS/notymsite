@@ -5,7 +5,7 @@ import { CardLink, CardList, SearchBox, billingMessage } from "@/components/bill
 import { ButtonLink } from "@/components/ui/button";
 import { requireAdmin } from "@/lib/admin/auth";
 import { cn } from "@/lib/cn";
-import { listProducts } from "@/lib/billing/data";
+import { searchProducts } from "@/lib/billing/data";
 import { formatEuros, formatQuantity } from "@/lib/billing/money";
 
 // Dépend de la session : rendue à chaque requête.
@@ -13,12 +13,15 @@ export const instant = false;
 
 export const metadata: Metadata = { title: "Produits et stock" };
 
+/** Produits affichés au plus : au-delà, la recherche affine la liste. */
+const SHOWN = 60;
+
 export default async function ProductsPage({ searchParams }: PageProps<"/facturation/produits">) {
   await requireAdmin();
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q : "";
   const archived = params.archives === "1";
-  const products = (await listProducts(q, { includeArchived: archived })).filter((p) => p.archived === archived);
+  const { products, total } = await searchProducts(q, { archived, limit: SHOWN });
 
   return (
     <div className="flex flex-col gap-6">
@@ -36,8 +39,10 @@ export default async function ProductsPage({ searchParams }: PageProps<"/factura
         hidden={archived ? { archives: "1" } : {}}
       />
       <p className="text-body text-ink-muted">
-        {products.length} produit{products.length > 1 ? "s" : ""}
-        {archived ? " archivé(s) · " : " · "}
+        {total} produit{total > 1 ? "s" : ""}
+        {archived ? " archivé(s)" : ""}
+        {total > products.length && ` · ${products.length} affichés, précisez la recherche`}
+        {" · "}
         <Link href={archived ? "/facturation/produits" : "/facturation/produits?archives=1"} className="underline underline-offset-4">
           {archived ? "voir les produits actifs" : "voir les archives"}
         </Link>

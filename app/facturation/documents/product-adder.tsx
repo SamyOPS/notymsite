@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { formatEuros, formatQuantity, percentToInput } from "@/lib/billing/money";
+import { matchesTerms, normalizeSearch, searchTerms } from "@/lib/billing/search";
 import { quickCreateProduct, type ProductOption } from "../produits/actions";
 
 /** Ajout de lignes : recherche dans le catalogue, ligne libre ou nouveau produit. */
@@ -26,13 +27,22 @@ export function ProductAdder({
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
 
+  // Texte de recherche préparé une fois (plus de 1 600 produits importés).
+  const index = useMemo(
+    () => products.map((product) => ({ product, text: normalizeSearch(`${product.name} ${product.reference}`) })),
+    [products],
+  );
   const matches = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    if (!term) return [];
-    return products
-      .filter((p) => p.name.toLowerCase().includes(term) || p.reference.toLowerCase().includes(term))
-      .slice(0, 8);
-  }, [products, query]);
+    const terms = searchTerms(query);
+    if (terms.length === 0) return [];
+    const found: ProductOption[] = [];
+    for (const entry of index) {
+      if (!matchesTerms(entry.text, terms)) continue;
+      found.push(entry.product);
+      if (found.length === 8) break;
+    }
+    return found;
+  }, [index, query]);
 
   if (creating) {
     return (

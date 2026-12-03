@@ -19,6 +19,12 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
+/** SIREN valide : 9 chiffres et clé de Luhn. */
+export function isValidSiren(value: string): boolean {
+  const siren = normalizeSiret(value);
+  return /^\d{9}$/.test(siren) && luhn(siren);
+}
+
 /** SIRET valide : 14 chiffres et clé de Luhn (exception La Poste). */
 export function isValidSiret(value: string): boolean {
   const siret = normalizeSiret(value);

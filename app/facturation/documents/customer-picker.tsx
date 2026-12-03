@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { matchesTerms, normalizeSearch, searchTerms } from "@/lib/billing/search";
 import { cn } from "@/lib/cn";
 import { quickCreateCustomer, type CustomerOption } from "../clients/actions";
 
@@ -23,15 +24,29 @@ export function CustomerPicker({
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
 
+  // Texte de recherche préparé une fois (plus de 800 clients importés) ;
+  // téléphone aussi sans espaces (« 0761 » trouve « 07 61 96 07 86 »).
+  const index = useMemo(
+    () =>
+      customers.map((customer) => ({
+        customer,
+        text: normalizeSearch(
+          [customer.name, customer.city, customer.email, customer.phone, customer.phone.replace(/\s/g, "")].join(" "),
+        ),
+      })),
+    [customers],
+  );
   const matches = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    const list = term
-      ? customers.filter((c) =>
-          [c.name, c.city, c.email, c.phone].some((v) => v.toLowerCase().includes(term)),
-        )
-      : customers;
-    return list.slice(0, 8);
-  }, [customers, query]);
+    const terms = searchTerms(query);
+    if (terms.length === 0) return customers.slice(0, 8);
+    const found: CustomerOption[] = [];
+    for (const entry of index) {
+      if (!matchesTerms(entry.text, terms)) continue;
+      found.push(entry.customer);
+      if (found.length === 8) break;
+    }
+    return found;
+  }, [customers, index, query]);
 
   if (selected && !open) {
     return (

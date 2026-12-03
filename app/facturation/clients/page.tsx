@@ -3,18 +3,21 @@ import { AdminPageHeader, SavedNotice } from "@/components/admin/page-header";
 import { CardLink, CardList, SearchBox, billingMessage } from "@/components/billing/ui";
 import { ButtonLink } from "@/components/ui/button";
 import { requireAdmin } from "@/lib/admin/auth";
-import { listCustomers } from "@/lib/billing/data";
+import { searchCustomers } from "@/lib/billing/data";
 
 // Dépend de la session : rendue à chaque requête.
 export const instant = false;
 
 export const metadata: Metadata = { title: "Clients" };
 
+/** Clients affichés au plus : au-delà, la recherche affine la liste. */
+const SHOWN = 60;
+
 export default async function CustomersPage({ searchParams }: PageProps<"/facturation/clients">) {
   await requireAdmin();
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q : "";
-  const customers = await listCustomers(q);
+  const { customers, total } = await searchCustomers(q, { limit: SHOWN });
 
   return (
     <div className="flex flex-col gap-6">
@@ -25,7 +28,13 @@ export default async function CustomersPage({ searchParams }: PageProps<"/factur
       <SavedNotice
         message={params.ok === "archive" ? "Client archivé : ses documents restent consultables." : billingMessage(params.ok)}
       />
-      <SearchBox action="/facturation/clients" defaultValue={q} placeholder="Nom, ville, téléphone, e-mail…" />
+      <SearchBox action="/facturation/clients" defaultValue={q} placeholder="Nom, ville, code postal, téléphone…" />
+      {total > 0 && (
+        <p className="text-body text-ink-muted">
+          {total} client{total > 1 ? "s" : ""}
+          {total > customers.length && ` · ${customers.length} affichés, précisez la recherche`}
+        </p>
+      )}
       {customers.length > 0 ? (
         <CardList>
           {customers.map((c) => (
@@ -33,7 +42,7 @@ export default async function CustomersPage({ searchParams }: PageProps<"/factur
               key={c.id}
               href={`/facturation/clients/${c.id}`}
               title={c.name}
-              meta={[c.kind === "individual" ? "Particulier" : "Professionnel", c.city, c.phone].filter(Boolean).join(" · ")}
+              meta={[c.kind === "individual" ? "Particulier" : "Professionnel", [c.postal_code, c.city].filter(Boolean).join(" "), c.phone].filter(Boolean).join(" · ")}
             />
           ))}
         </CardList>
