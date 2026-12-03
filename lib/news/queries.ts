@@ -1,5 +1,5 @@
 import "server-only";
-import { cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 import { createPublicClient } from "@/lib/supabase/public";
 
 /**
@@ -25,6 +25,8 @@ export type Article = ArticleSummary & {
 
 async function loadArticles(): Promise<Article[]> {
   "use cache";
+  // Gardé jusqu'à la prochaine publication (updateTag dans l'admin).
+  cacheLife("max");
   cacheTag(NEWS_TAG);
   const { data, error } = await createPublicClient()
     .from("articles")
@@ -55,6 +57,7 @@ async function loadArticles(): Promise<Article[]> {
 
 export async function getArticles(): Promise<ArticleSummary[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(NEWS_TAG);
   const articles = await loadArticles();
   return articles.map((a) => ({
@@ -69,6 +72,7 @@ export async function getArticles(): Promise<ArticleSummary[]> {
 
 export async function getArticle(slug: string): Promise<Article | null> {
   "use cache";
+  cacheLife("max");
   cacheTag(NEWS_TAG);
   const articles = await loadArticles();
   return articles.find((a) => a.slug === slug) ?? null;

@@ -100,9 +100,14 @@ function FooterColumn({
   );
 }
 
-/** L'année courante, mise en cache (Cache Components interdit new Date() non caché). */
+/**
+ * L'année courante, mise en cache (Cache Components interdit new Date() non
+ * caché). Le pied de page est sur chaque page : sa durée de cache plafonne
+ * celle de toutes les pages, d'où une semaine plutôt qu'un jour (au pire,
+ * l'ancienne année reste affichée quelques jours en janvier).
+ */
 async function CopyrightYear() {
   "use cache";
-  cacheLife("days");
+  cacheLife("weeks");
   return <>{new Date().getFullYear()}</>;
 }

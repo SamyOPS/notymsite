@@ -58,7 +58,10 @@ export default async function ProductPage({
   const detail = await getProductDetail(slug);
   if (!detail) notFound();
   const { product, brand, category, universe } = detail;
-  const related = await getRelatedProducts(product.id, 4);
+  const related = await getRelatedProducts(
+    { id: product.id, categorySlug: product.categorySlug },
+    4,
+  );
 
   const breadcrumb: Crumb[] = [
     { label: "Accueil", href: "/" },

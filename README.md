@@ -4,6 +4,7 @@ Site du grossiste en boissons et snacks Notym (Montataire, 60) : catalogue pour 
 
 - **Stack** : Next.js 16 (App Router, Cache Components), TypeScript strict, Tailwind CSS 4, Supabase (base de données, connexion admin, stockage des photos), déploiement Vercel.
 - **Fonctionnement** : pas de compte client ni de paiement en ligne. Le site présente les produits, **sans prix pour l'instant** ; les visiteurs envoient une demande de devis ou de contact. L'équipe gère le catalogue, les actualités et les demandes reçues dans l'**espace admin** (`/admin`).
+- **Facturation** (`/facturation`, privée) : devis, factures, avoirs en PDF, paiements, dépenses, stock et suivi de marge, pensée pour le téléphone. Voir [Facturation et suivi de marge](#facturation-et-suivi-de-marge).
 
 ## Prérequis
 
@@ -38,6 +39,7 @@ Le site lit le catalogue dans Supabase, y compris pendant `npm run build` : les 
 ```
 app/(site)/        pages publiques (header + footer communs)
 app/admin/         espace admin (connexion, catalogue, actualités, demandes)
+app/facturation/   facturation privée (devis, factures, avoirs, paiements, dépenses, stock, relevé)
 app/styleguide     tokens et composants (page interne, non indexée)
 components/ui      composants génériques (boutons, champs, badges…)
 components/shop    composants catalogue (cartes produit, filtres…)
@@ -46,6 +48,7 @@ components/forms   champs partagés des formulaires (entreprise, adresse, consen
 lib/catalog        lecture du catalogue (Supabase, mis en cache) et contrôle des 404
 lib/news           lecture des actualités
 lib/admin          admin : droits, validation des formulaires, lectures
+lib/billing        facturation : calculs exacts, PDF, relevé, CSV, validation, lectures
 lib/supabase       clients Supabase (public, session, secret, navigateur)
 supabase/migrations  schéma de la base, sécurité (RLS) et reprise du catalogue
 lib/validation     validation des formulaires (SIRET, téléphone…)
@@ -65,7 +68,7 @@ Direction sobre et éditoriale, pour éviter l'effet « gabarit » :
 
 ## Catalogue
 
-Le catalogue est stocké dans Supabase et saisi dans l'admin. Il est organisé en **trois univers** : Boissons (Sodas & Eaux, Énergisants, Jus & Nectars), Épicerie sucrée (aucun produit pour l'instant) et Épicerie salée (Chips & Snacks). La page d'un univers regroupe les produits de ses catégories ; une catégorie vide affiche « Pas encore de produits en ligne ». Les pages ne lisent que `lib/catalog/queries.ts`, qui charge tout le catalogue en une requête mise en cache ; chaque modification dans l'admin rafraîchit ce cache (`updateTag`), le site est donc à jour immédiatement. Un produit décoché « Visible sur le site » disparaît du site sans être supprimé.
+Le catalogue est stocké dans Supabase et saisi dans l'admin. Il est organisé en **trois univers** : Boissons (Sodas & Eaux, Énergisants, Jus & Nectars), Épicerie sucrée (aucun produit pour l'instant) et Épicerie salée (Chips & Snacks). La page d'un univers regroupe les produits de ses catégories ; une catégorie vide affiche « Pas encore de produits en ligne ». Les pages ne lisent que `lib/catalog/queries.ts` : les listes (catalogue, accueil, plan du site) chargent tout le catalogue, une fiche produit ne lit que son produit et ses voisins. Tout est gardé en cache jusqu'à 30 jours (`cacheLife("max")`, à déclarer dans chaque fonction en cache) et chaque modification dans l'admin rafraîchit ce cache (`updateTag`) : le site est à jour immédiatement sans relire la base entre-temps. Chaque lecture compte dans le quota d'egress de Supabase (5 Go par mois sur le plan gratuit) : éviter de recharger tout le catalogue pour une seule page. Un produit décoché « Visible sur le site » disparaît du site sans être supprimé.
 
 - **Filtres dans l'URL** : `/catalogue/sodas-eaux?marque=coca-cola&conditionnement=24&dispo=en-stock&tri=nom&page=2`. La catégorie est dans le chemin, le reste dans la query. Lien partageable, rendu serveur, fonctionne sans JavaScript (formulaires GET).
 - **Tri** : les plus commandés (`popularity`), nom, prix croissant (produits « sur devis » en dernier), nouveautés.
@@ -158,6 +161,40 @@ Mot de passe oublié : Authentication > Users > « Send password recovery », ou
 
 Le schéma est versionné dans `supabase/migrations/` : tables, règles d'accès (RLS), bucket `media`, et reprise du catalogue initial. Après une migration, régénérer `types/database.ts` (`npx supabase gen types typescript --project-id <ref> > types/database.ts`).
 
+## Facturation et suivi de marge
+
+Application privée à l'adresse `/facturation` (même connexion que l'admin : comptes de la table `admins`). Pensée pour le téléphone : barre de navigation en bas, grands boutons, clavier numérique, recherche rapide, aucun défilement horizontal.
+
+### Mise en route
+
+1. Variables d'environnement : celles de Supabase dans `.env.local` (voir `.env.example`). La facturation n'utilise **aucune clé secrète** : tout passe par la session de l'administrateur et la RLS.
+2. Appliquer la migration `supabase/migrations/20261202100000_billing.sql` (Supabase > SQL Editor, coller le fichier et exécuter ; ou `npx supabase db push` si le projet est lié à la CLI). Elle crée les tables `billing_*`, les vues, les fonctions d'émission, les règles RLS et le bucket privé `billing-receipts`.
+3. Se connecter sur `/admin/connexion`, ouvrir `/facturation/reglages` et **renseigner les informations de l'entreprise** (dénomination, adresse, SIREN ou SIRET, forme juridique, TVA…). Rien n'est pré-rempli : aucun document ne peut être émis tant que ces informations manquent. Les textes de mentions (pénalités, indemnité de 40 €, escompte) sont des formulations usuelles à faire valider par le comptable.
+4. Régénérer `types/database.ts` depuis le projet (les types `billing_*` ont été écrits à la main au même format).
+
+### Parcours
+
+**Créer une facture** → choisir ou créer le client → ajouter des produits (ou en créer un sans quitter la facture), ajuster quantités, prix et remises → « Voir ma marge » (privé) → **Émettre** → **Partager le PDF** (feuille de partage du téléphone, sinon téléchargement). Le brouillon s'enregistre automatiquement (et sur l'appareil si le réseau coupe) : il se reprend depuis l'accueil ou l'onglet Brouillons.
+
+### Règles de gestion
+
+- **Calculs** : montants en centimes, quantités en millièmes, taux en points de base ; un seul arrondi par ligne (au centime, demi-centime vers le haut), TVA arrondie par taux. Les mêmes règles sont appliquées dans la base (`private.billing_refresh_totals`), à l'écran, dans le PDF et dans les exports.
+- **Émission** (`billing_issue_document`, une transaction) : numéro unique et continu par année (`F-2026-0001`, `D-…` devis, `A-…` avoirs), date non future et chronologique, copie figée des coordonnées du client et de l'entreprise, coût d'achat de chaque ligne figé, sortie de stock. Un double appui ou une nouvelle tentative renvoie le même numéro sans rien refaire. Un document émis ne peut plus être modifié ni supprimé (déclencheurs) : on établit un avoir.
+- **Coûts** : prix d'achat vide = inconnu (« marge incomplète »), 0 = coût nul. Un coût resté inconnu peut être complété plus tard sur la facture, sans toucher au document du client. Modifier le prix d'achat au catalogue ne change jamais les ventes passées.
+- **Confidentialité** : le PDF du client est construit à partir d'une liste explicite de champs ; aucun coût ni marge n'y figure. Les exports CSV, eux, sont privés.
+- **Avoirs** : partiels ou totaux, liés à la facture ; la quantité **créditée** (remboursement commercial) est distincte de la quantité **revenue en stock** (retour physique, seule à réduire le coût des produits vendus). Geste commercial possible en montant.
+- **Paiements** : plusieurs par facture, jamais au-delà du reste dû ; statut payée / partiellement payée / impayée / en retard ; un double envoi n'enregistre pas deux paiements.
+- **Relevé mensuel** : ventes par date d'émission, encaissements par date réelle de paiement. Ventes HT après remises et avoirs − coût des produits vendus = marge brute ; − dépenses d'exploitation = marge après les dépenses d'exploitation. Les achats de marchandises ne sont pas des dépenses (déjà dans le coût des produits vendus). Détail par facture et par produit, export CSV (séparateur `;`, pour Excel).
+- **Justificatifs** : photo réduite dans le navigateur ou PDF, bucket privé, lien signé temporaire pour les consulter.
+
+### Facturation électronique
+
+Les données sont structurées (lignes, quantités, unités, taux et montants de TVA, SIREN et TVA du client, nature des opérations, option TVA sur les débits) pour une future transmission. **L'envoi via une plateforme agréée n'est pas réalisé** : aucun fournisseur ni identifiant n'a été indiqué. Il faudra choisir la plateforme, puis générer le format attendu (Factur-X, UBL ou CII) à partir de ces données.
+
+### Tests
+
+`npm test` exécute aussi `lib/billing/database.test.ts` : la migration est appliquée à un vrai PostgreSQL en mémoire (PGlite) avec les rôles Supabase reproduits, puis le scénario de vérification (achat 6 €, vente 10 €, 20 en stock ; facture de 10 unités en janvier ; 30 € en janvier, 70 € en février ; prix d'achat passé à 8 €), l'idempotence, l'immuabilité, les avoirs, la RLS et le bucket privé sont contrôlés. `lib/billing/pdf.test.ts` lit le texte du PDF généré (100 € affichés, aucun coût ni marge).
+
 ## Avancement
 
 1. [x] Setup du projet
@@ -168,3 +205,4 @@ Le schéma est versionné dans `supabase/migrations/` : tables, règles d'accès
 6. [x] Demandes de devis (page `/devis`) — envoi à brancher
 7. [x] Espace admin et base Supabase (catalogue, actualités, demandes reçues)
 8. [ ] Notification e-mail des nouvelles demandes
+9. [x] Facturation et suivi de marge (`/facturation`) — transmission électronique à brancher

@@ -25,6 +25,12 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
           </Link>
           <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
             <Link
+              href="/facturation"
+              className="inline-flex min-h-11 items-center text-label underline-offset-4 hover:underline"
+            >
+              Facturation
+            </Link>
+            <Link
               href="/"
               target="_blank"
               className="inline-flex min-h-11 items-center gap-1.5 text-label underline-offset-4 hover:underline"

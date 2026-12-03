@@ -1,5 +1,5 @@
 import "server-only";
-import { cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 import type {
   Brand,
   Category,
@@ -13,36 +13,60 @@ import {
   type CatalogFilters,
   type CatalogSearchResult,
 } from "./search";
-import { fetchCatalog, type CatalogData } from "./source";
+import {
+  fetchCatalog,
+  fetchProductBySlug,
+  fetchProductsByIds,
+  fetchRelatedProducts,
+  fetchTaxonomy,
+  type CatalogData,
+  type Taxonomy,
+} from "./source";
 
 /**
  * Accès au catalogue. Seule cette couche connaît la source des données
  * (Supabase) : les pages n'en dépendent pas.
  *
- * Le catalogue entier est lu en une fois et mis en cache. L'espace admin
- * appelle updateTag(CATALOG_TAG) après chaque modification : le site affiche
- * aussitôt les changements.
+ * Les listes (catalogue, accueil, plan du site) lisent le catalogue entier ;
+ * une fiche produit ne lit que son produit, ses voisins et les catégories et
+ * marques (quelques Ko) : chaque lecture compte dans le quota d'egress.
+ *
+ * Tout est gardé en cache jusqu'à 30 jours (`cacheLife("max")`) : l'espace
+ * admin appelle updateTag(CATALOG_TAG) après chaque modification, le site
+ * affiche donc aussitôt les changements sans relire la base entre-temps.
+ * Chaque fonction déclare sa durée : sans cacheLife explicite, une fonction
+ * en cache reste à 15 minutes, quelle que soit la durée de celles qu'elle appelle.
  */
 
 export const CATALOG_TAG = "catalog";
 
 async function loadCatalog(): Promise<CatalogData> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
   return fetchCatalog();
 }
 
+async function loadTaxonomy(): Promise<Taxonomy> {
+  "use cache";
+  cacheLife("max");
+  cacheTag(CATALOG_TAG);
+  return fetchTaxonomy();
+}
+
 export async function getCategories(): Promise<Category[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { categories } = await loadCatalog();
+  const { categories } = await loadTaxonomy();
   return [...categories].sort((a, b) => a.sort - b.sort);
 }
 
 export async function getBrands(): Promise<Brand[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { brands } = await loadCatalog();
+  const { brands } = await loadTaxonomy();
   return [...brands].sort((a, b) => a.name.localeCompare(b.name, "fr"));
 }
 
@@ -56,6 +80,7 @@ export type CatalogOverview = {
 /** Chiffres de l'accueil : références, marques et produits par univers. */
 export async function getCatalogOverview(): Promise<CatalogOverview> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
   const { products, categories } = await loadCatalog();
   const universeOf = new Map(
@@ -88,6 +113,7 @@ export async function getTopBrands(
   limit = 12,
 ): Promise<{ names: string[]; total: number }> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
   const { products, brands } = await loadCatalog();
   const counts = new Map<string, number>();
@@ -108,6 +134,7 @@ export async function getFeaturedProducts(
   limit = 4,
 ): Promise<ProductCardData[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
   const { products, brands } = await loadCatalog();
   return products
@@ -139,23 +166,26 @@ export async function getProductCardBySlug(
   slug: string,
 ): Promise<ProductCardData | null> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { products, brands } = await loadCatalog();
-  const product = products.find((p) => p.slug === slug);
-  return product ? toCardData(product, brands) : null;
+  const taxonomy = await loadTaxonomy();
+  const product = await fetchProductBySlug(slug, taxonomy);
+  return product ? toCardData(product, taxonomy.brands) : null;
 }
 
 export async function getCategoryBySlug(
   slug: string,
 ): Promise<Category | null> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { categories } = await loadCatalog();
+  const { categories } = await loadTaxonomy();
   return categories.find((c) => c.slug === slug) ?? null;
 }
 
 export async function getAllProductSlugs(): Promise<string[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
   const { products } = await loadCatalog();
   return products.map((p) => p.slug);
@@ -170,6 +200,7 @@ export async function searchCatalog(
   filters: CatalogFilters,
 ): Promise<CatalogPage> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
   const { products, brands, categories } = await loadCatalog();
   const result = searchProducts(products, filters, { brands, categories });
@@ -191,9 +222,11 @@ export async function getProductDetail(
   slug: string,
 ): Promise<ProductDetail | null> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { products, brands, categories } = await loadCatalog();
-  const product = products.find((p) => p.slug === slug);
+  const taxonomy = await loadTaxonomy();
+  const { brands, categories } = taxonomy;
+  const product = await fetchProductBySlug(slug, taxonomy);
   if (!product) return null;
   const category =
     categories.find((c) => c.slug === product.categorySlug) ?? null;
@@ -210,30 +243,26 @@ export async function getProductDetail(
  * quand l'historique des demandes de devis permettra de le calculer.
  */
 export async function getRelatedProducts(
-  productId: string,
+  product: Pick<Product, "id" | "categorySlug">,
   limit = 4,
 ): Promise<ProductCardData[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { products, brands } = await loadCatalog();
-  const current = products.find((p) => p.id === productId);
-  if (!current) return [];
-  return products
-    .filter(
-      (p) => p.id !== productId && p.categorySlug === current.categorySlug,
-    )
-    .sort((a, b) => b.popularity - a.popularity)
-    .slice(0, limit)
-    .map((p) => toCardData(p, brands));
+  const taxonomy = await loadTaxonomy();
+  const related = await fetchRelatedProducts(product, limit, taxonomy);
+  return related.map((p) => toCardData(p, taxonomy.brands));
 }
 
 /** Produits d'une sélection de devis (les identifiants inconnus sont ignorés). */
 export async function getQuoteProducts(ids: string[]): Promise<QuoteProduct[]> {
   "use cache";
+  cacheLife("max");
   cacheTag(CATALOG_TAG);
-  const { products, brands } = await loadCatalog();
-  const wanted = new Set(ids);
-  return products
-    .filter((p) => wanted.has(p.id))
-    .map((p) => ({ ...toCardData(p, brands), unitsPerPack: p.unitsPerPack }));
+  const taxonomy = await loadTaxonomy();
+  const products = await fetchProductsByIds(ids, taxonomy);
+  return products.map((p) => ({
+    ...toCardData(p, taxonomy.brands),
+    unitsPerPack: p.unitsPerPack,
+  }));
 }

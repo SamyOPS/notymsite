@@ -3,7 +3,7 @@ import { refreshAdminSession } from "@/lib/admin/session-proxy";
 import { checkCatalogPath } from "@/lib/catalog/known-paths";
 
 /**
- * - /admin : rafraîchit la session Supabase (les Server Components ne peuvent
+ * - /admin et /facturation : rafraîchit la session Supabase (les Server Components ne peuvent
  *   pas réécrire les cookies) et renvoie vers la connexion sans session. Ce
  *   n'est qu'un premier filtre : chaque page et chaque action de l'admin
  *   vérifie elle-même les droits.
@@ -14,7 +14,12 @@ import { checkCatalogPath } from "@/lib/catalog/known-paths";
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+  if (
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
+    pathname === "/facturation" ||
+    pathname.startsWith("/facturation/")
+  ) {
     return refreshAdminSession(request);
   }
 
@@ -36,5 +41,7 @@ export const config = {
     "/product/:id",
     "/admin",
     "/admin/:path*",
+    "/facturation",
+    "/facturation/:path*",
   ],
 };

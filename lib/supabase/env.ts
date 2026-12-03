@@ -16,3 +16,6 @@ export function supabaseEnv(): { url: string; publishableKey: string } {
 
 /** Nom du bucket de stockage des photos (produits, actualités). */
 export const MEDIA_BUCKET = "media";
+
+/** Bucket privé des justificatifs de dépenses (accès administrateurs, liens signés). */
+export const RECEIPTS_BUCKET = "billing-receipts";
